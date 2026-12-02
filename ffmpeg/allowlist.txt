@@ -1,4 +1,6 @@
 # The build stages a media pack keeps; every other stage of the build tooling is switched off.
+# A line may end with the conditions it is kept under (stages.sh): target names (win64, linux64,
+# macos) and pack kinds (media, the default pack; hevc, the HEVC pack). No condition: every pack.
 # Toolchain and base:
 mingw
 mingw-std-threads
@@ -8,7 +10,9 @@ zlib
 libiconv
 # Encoders the media recipes name (contracts/runtimes/media.capabilities.yaml, derived from them):
 x264
-x265
+# H.265 by x265 only in the separate HEVC pack: the default pack writes H.265 with the machine's
+# own encoder (owner, 2026-11-20 and 2026-12-02).
+x265 hevc
 libmp3lame
 libopus
 libvpx
@@ -21,3 +25,9 @@ libtheora
 libwebp
 # AV1 input: ffmpeg has no software AV1 decoder of its own.
 dav1d
+# The graphics drivers' H.265 encoders on Windows: NVIDIA (NVENC), AMD (AMF), Intel (QSV, through
+# the libvpl dispatcher). Headers and a loader only; each encoder runs in its driver, where the
+# driver is installed.
+ffnvcodec win64
+amf win64
+onevpl win64

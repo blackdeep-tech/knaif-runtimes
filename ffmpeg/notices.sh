@@ -10,7 +10,9 @@
 #     source  the stage's source tree (a folder), or its source archive (.tar.xz whose members are
 #             named ./<path>, as in the build tooling's download cache)
 #
-# notices.txt names each stage's licence and licence files. Nothing is written, and the call fails,
+# notices.txt names each stage's licence and licence files; a file named `<path>:<first>-<last>`
+# stands for those lines of it only (a header whose licence is its opening comment). Nothing is
+# written, and the call fails,
 # when a stage given has no line there, when a file the line names is missing from the source, or
 # when allowlist.txt keeps a stage that has no line (so a stage added to the build cannot ship
 # without its notices). A stage whose line says "-" is not part of the pack and is skipped.
@@ -28,7 +30,8 @@ notices_line() {  # stage
     ' "$NOTICES_LIST"
 }
 
-# notices.txt is well formed and has a line for every stage allowlist.txt keeps.
+# notices.txt is well formed and has a line for every stage allowlist.txt names, whatever the
+# target or pack kind it is kept for (stages.sh).
 notices_check() {
     local bad s
     bad=$(awk -F'|' '
@@ -41,11 +44,20 @@ notices_check() {
     while IFS= read -r s; do
         [ -n "$(notices_line "$s")" ] \
             || { echo "notices.txt has no line for $s, which allowlist.txt keeps" >&2; return 1; }
-    done < <(grep -v -E '^[[:space:]]*(#|$)' "$NOTICES_ALLOWLIST" | tr -d '\r' | sed 's/[[:space:]]*$//')
+    done < <(awk '{ sub(/#.*/, ""); sub(/\r$/, "") } NF { print $1 }' "$NOTICES_ALLOWLIST")
 }
 
-# Print one file of a stage's source to stdout; fail when it is not there.
-notices_cat() {  # source path
+# Print one file of a stage's source to stdout, or only lines <first>-<last> of it for a path
+# written `<path>:<first>-<last>`; fail when it is not there.
+notices_cat() {  # source path[:first-last]
+    case "$2" in
+        *:[0-9]*-[0-9]*)
+            local range=${2##*:} text
+            text=$(notices_cat "$1" "${2%:*}") || return 1
+            printf '%s\n' "$text" | sed -n "${range%-*},${range#*-}p"
+            return 0
+            ;;
+    esac
     if [ -d "$1" ]; then
         [ -f "$1/$2" ] && cat "$1/$2"
     elif [ -f "$1" ]; then
@@ -76,19 +88,31 @@ write_notices() {  # out-file title stage=source...
         printf '  %-18s %s\n' "$stage" "$licence" >> "$tmp/index"
         printf '\n%s\n%s: %s\n%s\n' "$rule" "$stage" "$licence" "$rule" >> "$tmp/texts"
         for f in $files; do
-            printf '\n--- %s/%s\n\n' "$stage" "$f" >> "$tmp/texts"
+            case "$f" in
+                *:[0-9]*-[0-9]*)
+                    printf '\n--- %s/%s (lines %s)\n\n' "$stage" "${f%:*}" "${f##*:}" >> "$tmp/texts" ;;
+                *) printf '\n--- %s/%s\n\n' "$stage" "$f" >> "$tmp/texts" ;;
+            esac
             notices_cat "$src" "$f" >> "$tmp/texts" \
                 || { echo "$stage: no $f in $src" >&2; rm -rf -- "$tmp"; return 1; }
         done
     done
+    # What makes the pack GPL: x264 always, and x265 in the HEVC pack.
+    local gpl="x264" hevc=""
+    case " $* " in *" x265="*) gpl="x264 and x265" hevc=1 ;; esac
     {
         echo "Third-party notices: $title"
         echo
-        echo "This media pack is distributed under the GNU General Public License, version 2 or later"
-        echo "(LICENSE.txt), because it includes x264 and x265. It is built from the components"
+        echo "This pack is distributed under the GNU General Public License, version 2 or later"
+        echo "(LICENSE.txt), because it includes $gpl. It is built from the components"
         echo "below; each keeps its own licence, and its licence texts follow in full. BUILD.txt names"
         echo "the source commit of each. The complete corresponding source of this build is"
         echo "published beside the pack."
+        if [ -n "$hevc" ]; then
+            echo
+            echo "Patent licences that H.265 (HEVC) may need are the user's responsibility,"
+            echo "as x265 and FFmpeg say."
+        fi
         echo
         cat "$tmp/index"
         cat "$tmp/texts"

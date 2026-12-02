@@ -2,11 +2,12 @@
 # Gather the complete corresponding source of a media pack built by build.sh, for the GPL: ffmpeg
 # at the pinned tag, the source of every library linked into it, and the scripts that built it.
 #
-#   bash ffmpeg/sources.sh <line> <out-dir> [target]
+#   bash ffmpeg/sources.sh <line> <out-dir> [target] [kind]
 #     line     9.0 | 8.1 | 7.1   (as given to build.sh)
 #     out-dir  where the source set lands (one .tar.xz per part, plus SOURCES.txt with sha256s)
 #     target   win64 (default) | linux64, as given to build.sh: a library the target does not
 #              build (the mingw runtime on Linux) is not part of its source set
+#     kind     media (default) | hevc, as given to build.sh (x265 is the HEVC pack's alone)
 #
 # Runs where build.sh ran (Linux, or WSL on Windows), after it: the libraries' sources are taken
 # from the build tooling's own download cache, so they are the very bytes that were compiled. Each
@@ -15,10 +16,14 @@
 # archive is missing, so a source set never silently differs from the build. No docker needed.
 set -euo pipefail
 
-LINE=${1:?usage: sources.sh <line> <out-dir> [target]}
-OUT_ARG=${2:?usage: sources.sh <line> <out-dir> [target]}
+LINE=${1:?usage: sources.sh <line> <out-dir> [target] [kind]}
+OUT_ARG=${2:?usage: sources.sh <line> <out-dir> [target] [kind]}
 TARGET=${3:-win64}
+KIND=${4:-media}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=stages.sh
+source "$HERE/stages.sh"
+KEPT=$(kept_stages "$TARGET" "$KIND")
 [ -f "$HERE/variants/$TARGET-knaif.sh" ] || { echo "no variant for $TARGET" >&2; exit 1; }
 mkdir -p "$OUT_ARG"
 OUT=$(cd "$OUT_ARG" && pwd)
@@ -33,7 +38,7 @@ WORK=${KNAIF_RUNTIMES_WORK:-$HOME/.cache/knaif-runtimes}/btbn-$BTBN_COMMIT
 # shellcheck source=btbn.sh
 source "$HERE/btbn.sh"
 
-mapfile -t KEEP < <(grep -v -E '^\s*(#|$)' "$HERE/allowlist.txt")
+mapfile -t KEEP <<< "$KEPT"
 mkdir -p "$OUT/libraries"
 manifest=()
 
@@ -63,10 +68,11 @@ git -C "$WORK" archive --format=tar --prefix="FFmpeg-Builds-$BTBN_COMMIT/" "$BTB
     | xz -T0 > "$OUT/FFmpeg-Builds-$BTBN_COMMIT.tar.xz"
 manifest+=("FFmpeg-Builds-$BTBN_COMMIT.tar.xz|$BTBN_REPO $BTBN_COMMIT")
 tar -C "$HERE/.." -cJf "$OUT/knaif-runtimes-ffmpeg.tar.xz" "$(basename "$HERE")"
-manifest+=("knaif-runtimes-ffmpeg.tar.xz|the knaif build files: build.sh, PINS, allowlist.txt, variants/")
+manifest+=("knaif-runtimes-ffmpeg.tar.xz|the knaif build files: build.sh, stages.sh, PINS, allowlist.txt, variants/")
 
 {
     echo "media pack source set"
+    echo "pack:          $KIND"
     echo "ffmpeg:        $FFMPEG_TAG (line $LINE), target $TARGET"
     echo "build tooling: $BTBN_REPO @ $BTBN_COMMIT"
     echo "gathered:      $(date -u +%Y-%m-%dT%H:%M:%SZ)"

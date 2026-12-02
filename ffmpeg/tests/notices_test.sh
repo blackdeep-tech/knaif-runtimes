@@ -130,4 +130,120 @@ else
     bad "the real notices.txt covers allowlist.txt and ffmpeg ($(cat "$T/err"))"
 fi
 
+# 10. A file named with a line range reproduces only those lines (a header's licence comment).
+printf 'line one\nline two\nline three\n' > "$T/src/alpha/header.h"
+cat > "$T/list10" <<'EOF'
+alpha | MIT | COPYING header.h:2-3
+EOF
+if (
+    # shellcheck disable=SC2034  # read by notices.sh, sourced below
+    NOTICES_LIST=$T/list10
+    # shellcheck disable=SC2034
+    NOTICES_ALLOWLIST=$T/allow10
+    printf 'alpha\n' > "$T/allow10"
+    # shellcheck source=../notices.sh
+    source "$LIB"
+    write_notices "$T/out10" "test pack" alpha="$T/src/alpha"
+) 2> "$T/err" && grep -q "line two" "$T/out10" && grep -q "line three" "$T/out10" \
+    && ! grep -q "line one" "$T/out10" && grep -q -- "--- alpha/header.h (lines 2-3)" "$T/out10"; then
+    ok "a file with a line range reproduces only those lines"
+else
+    bad "a file with a line range reproduces only those lines ($(cat "$T/err"))"
+fi
+
+# 11. The stages a pack keeps: a line's conditions name the targets and the pack kinds it is kept
+#     for; a line without them is kept everywhere. An unknown condition fails.
+STAGES=$HERE/../stages.sh
+cat > "$T/allow11" <<'EOF'
+# a comment
+zlib
+x264
+x265 hevc
+amf win64
+odd linux64 hevc
+EOF
+stages() { (
+    set -o pipefail
+    # shellcheck source=../stages.sh
+    source "$STAGES"
+    kept_stages "$1" "$2" "$T/allow11" | tr '\n' ' '
+) 2> "$T/err"; }
+if [ "$(stages win64 media)" = "zlib x264 amf " ] \
+    && [ "$(stages win64 hevc)" = "zlib x264 x265 amf " ] \
+    && [ "$(stages linux64 media)" = "zlib x264 " ] \
+    && [ "$(stages linux64 hevc)" = "zlib x264 x265 odd " ] \
+    && [ "$(stages macos hevc)" = "zlib x264 x265 " ]; then
+    ok "a stage is kept for the targets and pack kinds its line names"
+else
+    bad "a stage is kept for the targets and pack kinds its line names ($(cat "$T/err"))"
+fi
+printf 'zlib\nx265 hevcc\n' > "$T/allow11"
+kept_raw() { (
+    # shellcheck source=../stages.sh
+    source "$STAGES"
+    kept_stages "$@"
+) 2> /dev/null; }
+if ! stages win64 media > /dev/null && grep -q "hevcc" "$T/err" \
+    && ! kept_raw win32 media "$T/allow11" && ! kept_raw win64 big "$T/allow11"; then
+    ok "an unknown condition, target or kind fails"
+else
+    bad "an unknown condition, target or kind fails"
+fi
+
+# 12. The real allowlist: x265 is the HEVC pack's alone, on every target; the drivers' encoder
+#     headers are the Windows pack's alone.
+real() { (
+    # shellcheck source=../stages.sh
+    source "$STAGES"
+    kept_stages "$1" "$2" | tr '\n' ' '
+) 2> "$T/err"; }
+has() { case " $1" in *" $2 "*) return 0 ;; esac; return 1; }
+ok12=1
+for target in win64 linux64 macos; do
+    has "$(real "$target" media)" x265 && ok12=0
+    has "$(real "$target" hevc)" x265 || ok12=0
+    for s in ffnvcodec amf onevpl; do
+        if [ "$target" = win64 ]; then
+            has "$(real "$target" media)" "$s" || ok12=0
+            has "$(real "$target" hevc)" "$s" || ok12=0
+        else
+            has "$(real "$target" media)" "$s" && ok12=0
+        fi
+    done
+done
+if [ "$ok12" = 1 ]; then
+    ok "x265 is the HEVC pack's alone; the drivers' encoders are the Windows pack's"
+else
+    bad "x265 is the HEVC pack's alone; the drivers' encoders are the Windows pack's ($(cat "$T/err"))"
+fi
+
+# 13. The Windows variant turns on the drivers' H.265 encoders (and the Direct3D 11 device QSV
+#     needs); the Linux variant does not.
+WIN=$HERE/../variants/win64-knaif.sh
+LNX=$HERE/../variants/linux64-knaif.sh
+if grep -q -- "--enable-nvenc" "$WIN" && grep -q -- "--enable-d3d11va" "$WIN" \
+    && ! grep -q -- "--enable-nvenc" "$LNX"; then
+    ok "the Windows variant turns on the drivers' encoders, and Linux's does not"
+else
+    bad "the Windows variant turns on the drivers' encoders, and Linux's does not"
+fi
+
+# 14. The notices say why the pack is GPL from what it holds, and an HEVC pack says that patent
+#     licences are the user's.
+if run "$T/out14" "test pack" alpha="$T/src/alpha" \
+    && grep -q "because it includes x264\." "$T/out14" && ! grep -q -i "patent licen" "$T/out14"; then
+    ok "a pack without x265 names x264 only"
+else
+    bad "a pack without x265 names x264 only ($(cat "$T/err"))"
+fi
+printf 'x265 | GPL-2.0-or-later | COPYING\n' >> "$T/list"
+printf 'x265\n' >> "$T/allow"
+if run "$T/out15" "test pack" alpha="$T/src/alpha" x265="$T/src/alpha" \
+    && grep -q "because it includes x264 and x265\." "$T/out15" \
+    && grep -q -i "patent licences .* are the user's responsibility" "$T/out15"; then
+    ok "an HEVC pack names x265 and leaves patent licences to the user"
+else
+    bad "an HEVC pack names x265 and leaves patent licences to the user ($(cat "$T/err"))"
+fi
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed" >&2; exit 1; }
