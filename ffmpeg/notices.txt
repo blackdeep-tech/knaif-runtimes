@@ -33,3 +33,10 @@ libvorbis         | BSD-3-Clause                 | COPYING
 libtheora         | BSD-3-Clause                 | COPYING LICENSE
 libwebp           | BSD-3-Clause                 | COPYING PATENTS
 dav1d             | BSD-2-Clause; AOM patent licence | COPYING doc/PATENTS
+
+# The graphics drivers' encoders (Windows only). nv-codec-headers has no licence file: each header
+# carries its MIT notice in its opening comment, so those lines are reproduced, from each SDK
+# branch the stage downloads (the build compiles the one its ffmpeg line needs).
+ffnvcodec         | MIT                          | ffnvcodec/include/ffnvcodec/nvEncodeAPI.h:1-26 ffnvcodec/include/ffnvcodec/dynlink_loader.h:1-26 ffnvcodec2/include/ffnvcodec/nvEncodeAPI.h:1-26 ffnvcodec3/include/ffnvcodec/nvEncodeAPI.h:1-26
+amf               | MIT (with AMD's notice on codec royalties) | LICENSE.txt
+onevpl            | MIT                          | LICENSE

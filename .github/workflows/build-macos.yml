@@ -10,6 +10,12 @@ on:
         description: "ffmpeg line (a FFMPEG_TAG_<line> in ffmpeg/PINS)"
         required: true
         default: "9.0"
+      kind:
+        description: "media (the media pack, no x265) or hevc (the HEVC pack: the same plus x265)"
+        required: true
+        default: "media"
+        type: choice
+        options: [media, hevc]
 
 permissions:
   contents: read
@@ -27,13 +33,15 @@ jobs:
       - name: Build
         env:
           LINE: ${{ inputs.line }}
-        run: bash ffmpeg/build-macos.sh "$LINE" "$RUNNER_TEMP/media-pack-$LINE"
+          KIND: ${{ inputs.kind }}
+        run: bash ffmpeg/build-macos.sh "$LINE" "$RUNNER_TEMP/$KIND-pack-$LINE" "$KIND"
 
       - name: Capability lists
         env:
           LINE: ${{ inputs.line }}
+          KIND: ${{ inputs.kind }}
         run: |
-          pack="$RUNNER_TEMP/media-pack-$LINE"
+          pack="$RUNNER_TEMP/$KIND-pack-$LINE"
           mkdir -p "$pack/capabilities"
           for k in encoders decoders muxers demuxers filters protocols; do
             "$pack/bin/ffmpeg" -hide_banner "-$k" > "$pack/capabilities/$k.txt" 2>&1
@@ -44,10 +52,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: media-pack-${{ inputs.line }}-macos-arm64
-          path: ${{ runner.temp }}/media-pack-${{ inputs.line }}
+          name: ${{ inputs.kind }}-pack-${{ inputs.line }}-macos-arm64
+          path: ${{ runner.temp }}/${{ inputs.kind }}-pack-${{ inputs.line }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: media-pack-${{ inputs.line }}-macos-arm64-sources
-          path: ${{ runner.temp }}/media-pack-${{ inputs.line }}-sources
+          name: ${{ inputs.kind }}-pack-${{ inputs.line }}-macos-arm64-sources
+          path: ${{ runner.temp }}/${{ inputs.kind }}-pack-${{ inputs.line }}-sources

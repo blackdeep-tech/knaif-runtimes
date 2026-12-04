@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Build the media pack: a reduced, static GPL ffmpeg/ffprobe for one target, from pinned sources.
 #
-#   bash ffmpeg/build.sh <line> <out-dir> [target]
+#   bash ffmpeg/build.sh <line> <out-dir> [target] [kind]
 #     line     9.0 | 8.1 | 7.1      (the ffmpeg release line; the exact tag is in PINS)
 #     out-dir  where the pack lands (bin/, doc/, LICENSE.txt, NOTICES.txt, BUILD.txt)
 #     target   win64 (default) | linux64
+#     kind     media (default: the media pack, no x265) | hevc (the HEVC pack: the same plus x265)
 #
 # Runs on Linux with docker (on Windows: inside WSL with Docker Desktop's WSL integration on).
 # It uses BtbN's FFmpeg-Builds at the commit in PINS: that tooling cross-builds every library from
@@ -15,11 +16,15 @@
 # ~/.cache/knaif-runtimes), never in the repository.
 set -euo pipefail
 
-LINE=${1:?usage: build.sh <line> <out-dir> [target]}
-OUT_ARG=${2:?usage: build.sh <line> <out-dir> [target]}
+LINE=${1:?usage: build.sh <line> <out-dir> [target] [kind]}
+OUT_ARG=${2:?usage: build.sh <line> <out-dir> [target] [kind]}
 TARGET=${3:-win64}
+KIND=${4:-media}
 VARIANT=knaif
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=stages.sh
+source "$HERE/stages.sh"
+KEPT=$(kept_stages "$TARGET" "$KIND")
 mkdir -p "$OUT_ARG"
 OUT=$(cd "$OUT_ARG" && pwd)
 
@@ -42,8 +47,9 @@ cp "$HERE/variants/$TARGET-$VARIANT.sh" "$WORK/variants/"
 # folder scripts.d/NN-<name>/). A disabled stage downloads and builds nothing, and contributes
 # its `--disable-...` to ffmpeg's configure instead of its `--enable-...`. (The tooling's
 # download step fetches every stage's source without asking whether the stage is enabled, so
-# the download hook is emptied as well.)
-mapfile -t KEEP < <(grep -v -E '^\s*(#|$)' "$HERE/allowlist.txt")
+# the download hook is emptied as well.) Which stages a pack keeps depends on its target and kind
+# (stages.sh): x265 only in the HEVC pack, the drivers' encoder headers only on Windows.
+mapfile -t KEEP <<< "$KEPT"
 keep() { local s; for s in "${KEEP[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
 disabled=()
 for path in "$WORK"/scripts.d/*; do
@@ -69,6 +75,7 @@ FFMPEG_REPO_OVERRIDE="$FFMPEG_REPO" GIT_BRANCH_OVERRIDE="$FFMPEG_TAG" FFBUILD_OU
 
 {
     echo "media pack build"
+    echo "pack:          $KIND"
     echo "target:        $TARGET"
     echo "ffmpeg:        $FFMPEG_REPO $FFMPEG_TAG (line $LINE)"
     echo "build tooling: $BTBN_REPO @ $BTBN_COMMIT"
@@ -85,5 +92,5 @@ FFMPEG_REPO_OVERRIDE="$FFMPEG_REPO" GIT_BRANCH_OVERRIDE="$FFMPEG_TAG" FFBUILD_OU
         done
     done
 } > "$OUT/BUILD.txt"
-bash "$HERE/pack-notices.sh" "$LINE" "$OUT" "$TARGET"
+bash "$HERE/pack-notices.sh" "$LINE" "$OUT" "$TARGET" "$KIND"
 echo "pack: $OUT"

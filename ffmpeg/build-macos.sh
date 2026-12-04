@@ -2,8 +2,9 @@
 # Build the media pack for macOS: the same reduced, static GPL ffmpeg/ffprobe as build.sh makes for
 # Windows and Linux, built natively on a Mac (BtbN's FFmpeg-Builds has no macOS target).
 #
-#   bash ffmpeg/build-macos.sh <line> <out-dir>      # on the Mac; arch = the Mac's (arm64)
-#   bash ffmpeg/build-macos.sh --pins                 # print what would be built, anywhere
+#   bash ffmpeg/build-macos.sh <line> <out-dir> [kind]   # on the Mac; arch = the Mac's (arm64)
+#   bash ffmpeg/build-macos.sh --pins [kind]              # print what would be built, anywhere
+#     kind  media (default: the media pack, no x265) | hevc (the HEVC pack: the same plus x265)
 #
 # The pack: bin/, LICENSE.txt, NOTICES.txt (every library's licence texts, notices.sh), BUILD.txt.
 #
@@ -23,12 +24,21 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Written for macOS's own /bin/bash 3.2: no `mapfile`, no `source <(...)`.
 eval "$(grep -E '^[A-Z0-9_]+=' "$HERE/PINS")"
+if [ "${1:-}" = "--pins" ]; then KIND=${2:-media}; else KIND=${3:-media}; fi
+# shellcheck source=stages.sh
+source "$HERE/stages.sh"
+KEPT=$(kept_stages macos "$KIND")
 KEEP=()
-while IFS= read -r l; do KEEP+=("$l"); done < <(grep -v -E '^[[:space:]]*(#|$)' "$HERE/allowlist.txt")
+while IFS= read -r l; do KEEP+=("$l"); done <<< "$KEPT"
 # The libraries this build compiles, in dependency order (ogg before vorbis and theora). The
-# allowlist's other stages are Windows-only (mingw*), build infrastructure (base, xorg-macros) or
-# provided by macOS (libiconv).
-LIBS=(zlib x264 x265 libmp3lame libopus libvpx svtav1 libogg libvorbis libtheora libwebp dav1d)
+# allowlist's other stages are Windows-only (mingw*, the drivers' encoder headers), build
+# infrastructure (base, xorg-macros) or provided by macOS (libiconv). x265 is the HEVC pack's alone.
+LIBS=(zlib x264 libmp3lame libopus libvpx svtav1 libogg libvorbis libtheora libwebp dav1d)
+X265_CONFIGURE=""
+if [ "$KIND" = hevc ]; then
+    LIBS=(zlib x264 x265 libmp3lame libopus libvpx svtav1 libogg libvorbis libtheora libwebp dav1d)
+    X265_CONFIGURE="--enable-libx265"
+fi
 MIN_MACOS=${MACOSX_DEPLOYMENT_TARGET:-12.0}   # knaif's macOS floor
 WORKROOT=${KNAIF_RUNTIMES_WORK:-$HOME/.cache/knaif-runtimes}
 BTBN=$WORKROOT/btbn-$BTBN_COMMIT
@@ -65,8 +75,8 @@ if [ "${1:-}" = "--pins" ]; then
     exit 0
 fi
 
-LINE=${1:?usage: build-macos.sh <line> <out-dir> | --pins}
-OUT_ARG=${2:?usage: build-macos.sh <line> <out-dir> | --pins}
+LINE=${1:?usage: build-macos.sh <line> <out-dir> [kind] | --pins [kind]}
+OUT_ARG=${2:?usage: build-macos.sh <line> <out-dir> [kind] | --pins [kind]}
 TAG_VAR="FFMPEG_TAG_${LINE//./_}"
 FFMPEG_TAG=${!TAG_VAR:?no ffmpeg tag pinned for line $LINE in PINS}
 [ "$(uname -s)" = Darwin ] || { echo "build-macos.sh runs on macOS" >&2; exit 1; }
@@ -79,7 +89,7 @@ command -v libtoolize >/dev/null || export LIBTOOLIZE=glibtoolize
 mkdir -p "$OUT_ARG"
 OUT=$(cd "$OUT_ARG" && pwd)
 ARCH=$(uname -m)
-WORK=$WORKROOT/macos-$LINE-$ARCH
+WORK=$WORKROOT/macos-$LINE-$ARCH-$KIND
 SRC=$WORK/src
 PREFIX=$WORK/prefix
 rm -rf "$WORK"
@@ -215,7 +225,7 @@ echo "ffmpeg $FFMPEG_REPO $FFMPEG_TAG $(git -C "$SRC/ffmpeg" rev-parse HEAD)" >>
 (cd "$SRC/ffmpeg" && ./configure --prefix="$PREFIX" --pkg-config-flags=--static \
     --enable-gpl --disable-debug --disable-autodetect --disable-network --disable-devices \
     --disable-hwaccels --disable-protocols --enable-protocol=file,pipe --disable-ffplay \
-    --enable-iconv --enable-zlib --enable-libx264 --enable-libx265 --enable-libmp3lame \
+    --enable-iconv --enable-zlib --enable-libx264 $X265_CONFIGURE --enable-libmp3lame \
     --enable-libopus --enable-libvpx --enable-libsvtav1 --enable-libvorbis --enable-libtheora \
     --enable-libwebp --enable-libdav1d \
     --extra-cflags="-I$PREFIX/include $CFLAGS" --extra-ldflags="-L$PREFIX/lib $LDFLAGS" \
@@ -232,13 +242,15 @@ cp "$SRC/ffmpeg/COPYING.GPLv2" "$OUT/LICENSE.txt"
 source "$HERE/notices.sh"
 notice_sources=("ffmpeg=$SRC/ffmpeg")
 for s in "${LIBS[@]}"; do notice_sources+=("$s=$SRC/$s"); done
-write_notices "$OUT/NOTICES.txt" "media pack, ffmpeg $FFMPEG_TAG, macos-$ARCH" "${notice_sources[@]}"
+case "$KIND" in hevc) title="HEVC pack" ;; *) title="media pack" ;; esac
+write_notices "$OUT/NOTICES.txt" "$title, ffmpeg $FFMPEG_TAG, macos-$ARCH" "${notice_sources[@]}"
 for b in "$OUT/bin/ffmpeg" "$OUT/bin/ffprobe"; do
     bad=$(otool -L "$b" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' || true)
     [ -z "$bad" ] || { echo "$b links a non-system library: $bad" >&2; exit 1; }
 done
 {
     echo "media pack build"
+    echo "pack:          $KIND"
     echo "target:        macos-$ARCH (macOS $MIN_MACOS or newer)"
     echo "ffmpeg:        $FFMPEG_REPO $FFMPEG_TAG (line $LINE)"
     echo "build tooling: native (build-macos.sh); pins from $BTBN_REPO @ $BTBN_COMMIT"
